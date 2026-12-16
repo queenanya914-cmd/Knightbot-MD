@@ -471,15 +471,7 @@ async function sendNativePack(sock, chatId, packName, stickerBuffers) {
         stickerPackOrigin: 2 // USER_CREATED
     };
 
-    // Baileys' getMediaType() does not know stickerPackMessage, so without these
-    // attributes the outgoing <message> stanza is marked as plain text. WhatsApp
-    // then refuses to render the pack in group chats (1:1 is lenient). Forcing
-    // type=media + mediatype=sticker_pack makes the stanza carry the details
-    // WhatsApp needs to classify and render the sticker pack everywhere.
-    await sock.relayMessage(chatId, { stickerPackMessage }, {
-        messageId: generateMessageID(),
-        additionalAttributes: { type: 'media', mediatype: 'sticker_pack' }
-    });
+    await sock.relayMessage(chatId, { stickerPackMessage }, { messageId: generateMessageID() });
 }
 
 // ---------------------------------------------------------------------------
