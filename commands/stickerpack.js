@@ -471,7 +471,15 @@ async function sendNativePack(sock, chatId, packName, stickerBuffers) {
         stickerPackOrigin: 2 // USER_CREATED
     };
 
-    await sock.relayMessage(chatId, { stickerPackMessage }, { messageId: generateMessageID() });
+    // Baileys' getMediaType() has no `stickerPackMessage` case, so the pack is
+    // classified as plain text. WhatsApp needs the media/sticker_pack
+    // classification to render the pack inside groups. Direct chats already
+    // render it, so the override is applied to groups only to avoid regressions.
+    const isGroup = typeof chatId === 'string' && chatId.endsWith('@g.us');
+    await sock.relayMessage(chatId, { stickerPackMessage }, {
+        messageId: generateMessageID(),
+        ...(isGroup ? { additionalAttributes: { type: 'media', mediatype: 'sticker_pack' } } : {})
+    });
 }
 
 // ---------------------------------------------------------------------------
