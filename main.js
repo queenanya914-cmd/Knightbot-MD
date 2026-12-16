@@ -149,6 +149,15 @@ const { anticallCommand, readState: readAnticallState } = require('./commands/an
 const { pmblockerCommand, readState: readPmBlockerState } = require('./commands/pmblocker');
 const settingsCommand = require('./commands/settings');
 const soraCommand = require('./commands/sora');
+const {
+    stickerPackCommand,
+    stickerPackAddCommand,
+    stickerPackDoneCommand,
+    stickerPackCancelCommand,
+    stickerPackListCommand,
+    stickerPackRemoveCommand,
+    handleStickerPackCapture
+} = require('./commands/stickerpack');
 
 // Global settings
 global.packname = settings.packname;
@@ -195,6 +204,13 @@ async function handleMessages(sock, messageUpdate, printLog) {
         const isGroup = chatId.endsWith('@g.us');
         const senderIsSudo = await isSudo(senderId);
         const senderIsOwnerOrSudo = await isOwnerOrSudo(senderId, sock, chatId);
+
+        // Sticker pack capture: collect stickers sent during an active .stickerpackadd session
+        try {
+            if (await handleStickerPackCapture(sock, message, senderId)) return;
+        } catch (packErr) {
+            console.error('[stickerpack] capture hook:', packErr?.message || packErr);
+        }
 
         // Handle button responses
         if (message.message?.buttonsResponseMessage) {
@@ -425,12 +441,44 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 }
                 await unbanCommand(sock, chatId, message);
                 break;
-            case userMessage === '.help' || userMessage === '.menu' || userMessage === '.bot' || userMessage === '.list':
+            case userMessage === '.help' || userMessage === '.menu' || userMessage === '.bot':
                 await helpCommand(sock, chatId, message, global.channelLink);
+                commandExecuted = true;
+                break;
+            case userMessage === '.list' || userMessage === '.stickerpacklist' || userMessage === '.stickerpack list':
+                await stickerPackListCommand(sock, chatId, message);
                 commandExecuted = true;
                 break;
             case userMessage === '.sticker' || userMessage === '.s':
                 await stickerCommand(sock, chatId, message);
+                commandExecuted = true;
+                break;
+            case userMessage.startsWith('.stickerpackadd'):
+                if (!message.key.fromMe && !senderIsOwnerOrSudo) {
+                    await sock.sendMessage(chatId, { text: '❌ Only the owner or sudo can create sticker packs.', ...channelInfo }, { quoted: message });
+                    break;
+                }
+                await stickerPackAddCommand(sock, chatId, message, rawText, senderId);
+                commandExecuted = true;
+                break;
+            case userMessage.startsWith('.stickerpackremove') || userMessage.startsWith('.stickerpackdel') || userMessage.startsWith('.stickerpackdelete'):
+                if (!message.key.fromMe && !senderIsOwnerOrSudo) {
+                    await sock.sendMessage(chatId, { text: '❌ Only the owner or sudo can remove sticker packs.', ...channelInfo }, { quoted: message });
+                    break;
+                }
+                await stickerPackRemoveCommand(sock, chatId, message, rawText);
+                commandExecuted = true;
+                break;
+            case userMessage.startsWith('.stickerpackdone') || userMessage.startsWith('.stickerpackend'):
+                await stickerPackDoneCommand(sock, chatId, message, senderId);
+                commandExecuted = true;
+                break;
+            case userMessage.startsWith('.stickerpackcancel') || userMessage.startsWith('.stickerpackabort'):
+                await stickerPackCancelCommand(sock, chatId, message, senderId);
+                commandExecuted = true;
+                break;
+            case userMessage === '.stickerpack' || userMessage.startsWith('.stickerpack '):
+                await stickerPackCommand(sock, chatId, message, rawText);
                 commandExecuted = true;
                 break;
             case userMessage.startsWith('.warnings'):
