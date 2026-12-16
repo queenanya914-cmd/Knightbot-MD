@@ -120,6 +120,38 @@ async function startXeonBotInc() {
             keepAliveIntervalMs: 10000,
         })
 
+        // ── Baileys 7.0.0-rc.9 group delivery workaround ──────────────────
+        // In this version a group's `sender-key-memory` is cleared only on a
+        // retry receipt, never when an outgoing group message is lost. So once
+        // a group's sender key is out of sync the group silently stops
+        // receiving anything while 1:1 chats keep working. Resetting the memory
+        // for a group right before we send makes Baileys re-emit the
+        // SenderKeyDistributionMessage, which restores group delivery.
+        const senderKeyResetAt = new Map()
+        const resetGroupSenderKey = async (jid) => {
+            if (typeof jid !== 'string' || !jid.endsWith('@g.us')) return
+            const now = Date.now()
+            if (now - (senderKeyResetAt.get(jid) || 0) < 30000) return
+            senderKeyResetAt.set(jid, now)
+            try {
+                await XeonBotInc.authState?.keys?.set({ 'sender-key-memory': { [jid]: null } })
+            } catch (e) {
+                console.error('[group-fix] sender-key reset failed:', e?.message || e)
+            }
+        }
+
+        const _sendMessage = XeonBotInc.sendMessage.bind(XeonBotInc)
+        XeonBotInc.sendMessage = async (...args) => {
+            await resetGroupSenderKey(args[0])
+            return _sendMessage(...args)
+        }
+
+        const _relayMessage = XeonBotInc.relayMessage.bind(XeonBotInc)
+        XeonBotInc.relayMessage = async (...args) => {
+            await resetGroupSenderKey(args[0])
+            return _relayMessage(...args)
+        }
+
         // Save credentials when they update
         XeonBotInc.ev.on('creds.update', saveCreds)
 
