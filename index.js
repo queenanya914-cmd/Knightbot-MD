@@ -120,37 +120,54 @@ async function startXeonBotInc() {
             keepAliveIntervalMs: 10000,
         })
 
-        // ── Baileys 7.0.0-rc.9 group delivery workaround ──────────────────
-        // In this version a group's `sender-key-memory` is cleared only on a
-        // retry receipt, never when an outgoing group message is lost. So once
-        // a group's sender key is out of sync the group silently stops
-        // receiving anything while 1:1 chats keep working. Resetting the memory
-        // for a group right before we send makes Baileys re-emit the
+        // ── Baileys 7.0.0-rc.9 group delivery recovery ────────────────────
+        // In this version a group's `sender-key-memory` (the jid -> bool map of
+        // who already received this group's SenderKeyDistributionMessage) is
+        // only ever written `true`, and the only place it is invalidated is the
+        // retry-receipt path. So once it goes stale the group silently receives
+        // nothing while 1:1 chats keep working (WhiskeySockets/Baileys#2704,
+        // evolution-api#2706). Clearing it makes Baileys re-send the
         // SenderKeyDistributionMessage, which restores group delivery.
-        const senderKeyResetAt = new Map()
-        const resetGroupSenderKey = async (jid) => {
+        const clearedSenderKeyAt = new Map()
+        const clearGroupSenderMemory = async (jid) => {
             if (typeof jid !== 'string' || !jid.endsWith('@g.us')) return
             const now = Date.now()
-            if (now - (senderKeyResetAt.get(jid) || 0) < 30000) return
-            senderKeyResetAt.set(jid, now)
+            if (now - (clearedSenderKeyAt.get(jid) || 0) < 10000) return
+            clearedSenderKeyAt.set(jid, now)
             try {
                 await XeonBotInc.authState?.keys?.set({ 'sender-key-memory': { [jid]: null } })
             } catch (e) {
-                console.error('[group-fix] sender-key reset failed:', e?.message || e)
+                console.error('[group-fix] sender-key-memory reset failed:', e?.message || e)
             }
         }
 
         const _sendMessage = XeonBotInc.sendMessage.bind(XeonBotInc)
         XeonBotInc.sendMessage = async (...args) => {
-            await resetGroupSenderKey(args[0])
+            await clearGroupSenderMemory(args[0])
             return _sendMessage(...args)
         }
 
         const _relayMessage = XeonBotInc.relayMessage.bind(XeonBotInc)
         XeonBotInc.relayMessage = async (...args) => {
-            await resetGroupSenderKey(args[0])
+            await clearGroupSenderMemory(args[0])
             return _relayMessage(...args)
         }
+
+        // Also heal every group at connect time so a stuck group recovers
+        // immediately instead of only on the next send.
+        XeonBotInc.ev.on('connection.update', async ({ connection }) => {
+            if (connection !== 'open') return
+            try {
+                const groups = await XeonBotInc.groupFetchAllParticipating()
+                const jids = Object.keys(groups || {})
+                for (const jid of jids) {
+                    await XeonBotInc.authState?.keys?.set({ 'sender-key-memory': { [jid]: null } })
+                }
+                if (jids.length) console.log(`[group-fix] cleared sender-key-memory for ${jids.length} group(s)`)
+            } catch (e) {
+                console.error('[group-fix] group heal failed:', e?.message || e)
+            }
+        })
 
         // Save credentials when they update
         XeonBotInc.ev.on('creds.update', saveCreds)
